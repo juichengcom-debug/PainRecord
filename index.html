@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>健康紀錄</title>
+
+<style>
+body { font-family:-apple-system; padding:15px; background:#f5f5f5;}
+.card { background:#fff; padding:15px; border-radius:10px; margin-bottom:15px;}
+input, select, button {
+  width:100%; padding:10px; margin-top:8px;
+  border-radius:8px; border:1px solid #ddd;
+}
+button { background:#000; color:#fff; border:none;}
+.record { font-size:14px; border-bottom:1px solid #eee; padding:8px 0;}
+.small { font-size:12px; color:#666;}
+.time { color:#888; font-size:12px;}
+.delete-btn {
+  float:right; background:#ff4d4f; color:#fff;
+  border:none; padding:4px 8px; border-radius:6px;
+  font-size:12px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="card">
+  <h3>健康紀錄</h3>
+
+  <input type="time" id="time">
+
+  <select id="headache">
+    <option value="0">無頭痛</option>
+    <option value="1">小漲</option>
+    <option value="2">小痛</option>
+    <option value="3">中痛</option>
+    <option value="4">大痛</option>
+  </select>
+
+  <select id="medicine">
+    <option>未吃藥</option>
+    <option>有吃藥</option>
+  </select>
+
+  <select id="backpain">
+    <option value="0">無背痛</option>
+    <option value="1">悶痛</option>
+    <option value="2">刺痛</option>
+    <option value="3">前胸痛</option>
+  </select>
+
+  <select id="posture">
+    <option>坐</option>
+    <option>站</option>
+    <option>躺</option>
+  </select>
+
+  <input type="number" id="sleep" placeholder="睡眠（小時）">
+  <input type="number" id="stress" placeholder="壓力（1~5）">
+
+  <input type="text" id="weather" placeholder="天氣" readonly>
+  <input type="text" id="temp" placeholder="溫度" readonly>
+  <input type="text" id="humidity" placeholder="濕度" readonly>
+  <input type="text" id="pressure" placeholder="氣壓" readonly>
+
+  <button onclick="saveData()">儲存</button>
+
+  <button onclick="exportData()">📥 匯出資料</button>
+  <input type="file" onchange="importData(event)">
+</div>
+
+<div class="card">
+  <h3>紀錄</h3>
+  <div id="list"></div>
+</div>
+
+<script>
+let data = JSON.parse(localStorage.getItem("healthData")) || [];
+
+// ===== 時間 =====
+(function(){
+  const n = new Date();
+  document.getElementById("time").value =
+    String(n.getHours()).padStart(2,'0') + ":" +
+    String(n.getMinutes()).padStart(2,'0');
+})();
+
+// ===== 天氣（穩定版）=====
+const DEFAULT = {lat:24.15, lon:120.67};
+
+function applyWeather(d){
+  temp.value = d.temp ?? "-";
+  humidity.value = d.humidity ?? "-";
+  pressure.value = d.pressure ?? "-";
+  weather.value = d.weather ?? "-";
+}
+
+function loadCache(){
+  const c = JSON.parse(localStorage.getItem("weatherCache"));
+  if(c) applyWeather(c);
+}
+
+function saveCache(d){
+  localStorage.setItem("weatherCache", JSON.stringify(d));
+}
+
+function fetchWeather(lat,lon){
+  return fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&hourly=relativehumidity_2m,pressure_msl&timezone=auto`)
+  .then(r=>r.json())
+  .then(d=>{
+
+    const now = new Date();
+    let humidityVal="-", pressureVal="-";
+
+    if(d.hourly){
+      let idx=0, min=Infinity;
+      d.hourly.time.forEach((t,i)=>{
+        const diff=Math.abs(new Date(t)-now);
+        if(diff<min){min=diff; idx=i;}
+      });
+      humidityVal = d.hourly.relativehumidity_2m[idx];
+      pressureVal = d.hourly.pressure_msl[idx];
+    }
+
+    const result={
+      temp:d.current_weather?.temperature,
+      humidity:humidityVal,
+      pressure:pressureVal,
+      weather:weatherText(d.current_weather?.weathercode)
+    };
+
+    applyWeather(result);
+    saveCache(result);
+  });
+}
+
+function fallback(){
+  fetchWeather(DEFAULT.lat,DEFAULT.lon);
+}
+
+function initWeather(){
+  loadCache();
+  navigator.geolocation.getCurrentPosition(
+    p=>fetchWeather(p.coords.latitude,p.coords.longitude).catch(fallback),
+    fallback,
+    {timeout:3000}
+  );
+}
+
+function weatherText(c){
+  if(c===0) return "晴天";
+  if(c<=3) return "多雲";
+  if(c<=48) return "霧";
+  if(c<=67) return "下雨";
+  return "不明";
+}
+
+initWeather();
+
+// ===== 儲存 =====
+function saveData(){
+  const entry={
+    date:new Date().toLocaleDateString(),
+    time:time.value,
+    headache:+headache.value,
+    medicine:medicine.value,
+    backpain:+backpain.value,
+    posture:posture.value,
+    sleep:sleep.value,
+    stress:stress.value,
+    weather:weather.value,
+    temp:temp.value,
+    humidity:humidity.value,
+    pressure:pressure.value
+  };
+  data.push(entry);
+  localStorage.setItem("healthData",JSON.stringify(data));
+  render();
+}
+
+// ===== 刪除 =====
+function deleteRecord(i){
+  if(confirm("刪除這筆？")){
+    data.splice(i,1);
+    localStorage.setItem("healthData",JSON.stringify(data));
+    render();
+  }
+}
+
+// ===== 匯出匯入 =====
+function exportData(){
+  const blob=new Blob([JSON.stringify(data)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="healthData.json";
+  a.click();
+}
+
+function importData(e){
+  const f=e.target.files[0];
+  const r=new FileReader();
+  r.onload=()=>{
+    data=JSON.parse(r.result);
+    localStorage.setItem("healthData",JSON.stringify(data));
+    render();
+  };
+  r.readAsText(f);
+}
+
+// ===== 顯示 =====
+function h(v){return ["無","小漲","小痛","中痛","大痛"][v];}
+function b(v){return ["無","悶痛","刺痛","前胸痛"][v];}
+
+function render(){
+  list.innerHTML="";
+  const sorted=[...data].sort((a,b)=>new Date(a.date+" "+a.time)-new Date(b.date+" "+b.time));
+
+  sorted.forEach((d,i)=>{
+    list.innerHTML+=`
+    <div class="record">
+      <button class="delete-btn" onclick="deleteRecord(${i})">刪除</button>
+      <span class="time">${d.date} ${d.time}</span><br>
+      🧠 ${h(d.headache)}｜💊 ${d.medicine}｜背：${b(d.backpain)}<br>
+      🌡 ${d.temp}°C｜💧 ${d.humidity}%｜🧭 ${d.pressure}hPa｜${d.weather}
+      <div class="small">
+        姿勢:${d.posture}｜睡:${d.sleep}h｜壓力:${d.stress}
+      </div>
+    </div>`;
+  });
+}
+
+render();
+</script>
+
+</body>
+</html>
